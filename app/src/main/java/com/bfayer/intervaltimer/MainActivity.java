@@ -16,11 +16,13 @@ import org.json.*;
 import java.util.*;
 
 public class MainActivity extends Activity {
-    private final int BG=0xff101820, PANEL=0xff202d39, INK=0xfff6f9fc, MUTED=0xffa9bac8, LIME=0xffc3ff55, ORANGE=0xffffa463;
+    private final int BG=0xff101820, PANEL=0xff202d39, INK=0xfff6f9fc, MUTED=0xffa9bac8, LIME=0xffc3ff55, ORANGE=0xffffa463, BLUE=0xff65d9ff;
     private LinearLayout root, editor, rows, runPanel;
     private EditText routineName, repeat;
     private TextView clock, phase, detail, next, summary;
     private ProgressBar progress;
+    private TextView blockType;
+    private FireworksView fireworks;
     private Button pause, go;
     private final ArrayList<IntervalRow> intervals=new ArrayList<>();
     private final Handler handler=new Handler(Looper.getMainLooper());
@@ -49,25 +51,31 @@ public class MainActivity extends Activity {
     }
     private void buildEditor(){
         add(editor,text("Build your session",15,MUTED,false),-2);
-        LinearLayout tools=row();weight(tools,button("Saved routines",PANEL,INK,()->saved()),1);weight(tools,button("New",PANEL,INK,()->{selectedId="";routineName.setText("");repeat.setText("1");clearRows();append("",0,30);append("",0,15);}),1);add(editor,tools,-2);
+        LinearLayout tools=row();weight(tools,button("Saved routines",PANEL,INK,()->saved()),1);weight(tools,button("New",PANEL,INK,()->{selectedId="";routineName.setText("");repeat.setText("1");clearRows();append("",0,30,false);append("",0,15,true);}),1);add(editor,tools,-2);
         routineName=field("Routine name (optional)","",false);add(editor,routineName,-2);
         add(editor,text("INTERVALS  ·  MIN / SEC",13,MUTED,true),-2);
-        rows=col();add(editor,rows,-2);append("",0,30);append("",0,15);
+        rows=col();add(editor,rows,-2);append("",0,30,false);append("",0,15,true);
         add(editor,button("+ Add interval",PANEL,LIME,()->append("",0,30)),-2);
         LinearLayout rep=row();weight(rep,text("Repeat entire sequence",16,INK,true),3);repeat=field("1","1",true);weight(rep,repeat,1);add(editor,rep,-2);
         go=button("GO  ▶",LIME,BG,()->start());add(editor,go,60);
         add(editor,button("Save routine",PANEL,INK,()->save()),-2);
     }
     private class IntervalRow{
-        LinearLayout container;EditText name,min,sec;TextView num;
-        IntervalRow(String n,int m,int s){
+        LinearLayout container;EditText name,min,sec;TextView num;Button workout,cooldown;boolean cool;
+        IntervalRow(String n,int m,int s,boolean isCool){
+            cool=isCool;
             container=col();container.setPadding(dp(10),dp(10),dp(10),dp(6));container.setBackground(bg(PANEL,14));
             LinearLayout top=row();num=text("",14,LIME,true);weight(top,num,1);name=field("Optional label",n,false);weight(top,name,5);top.addView(button("×",BG,INK,()->{if(intervals.size()>1){intervals.remove(this);rows.removeView(container);renumber();}}));add(container,top,-2);
+            LinearLayout types=row();
+            workout=button("Workout",BG,INK,()->setCool(false));cooldown=button("Cool Down",BG,INK,()->setCool(true));
+            weight(types,workout,1);weight(types,cooldown,1);add(container,types,-2);setCool(isCool);
             LinearLayout times=row();min=field("Min",String.valueOf(m),true);sec=field("Sec",String.valueOf(s),true);weight(times,min,2);weight(times,text("min",13,MUTED,false),1);weight(times,sec,2);weight(times,text("sec",13,MUTED,false),1);
             times.addView(button("↑",BG,INK,()->move(this,-1)));times.addView(button("↓",BG,INK,()->move(this,1)));add(container,times,-2);
         }
+        void setCool(boolean value){cool=value;workout.setBackground(bg(cool?BG:LIME,14));workout.setTextColor(cool?MUTED:BG);cooldown.setBackground(bg(cool?BLUE:BG,14));cooldown.setTextColor(cool?BG:MUTED);workout.setSelected(!cool);cooldown.setSelected(cool);}
     }
-    private void append(String n,int m,int s){IntervalRow r=new IntervalRow(n,m,s);intervals.add(r);add(rows,r.container,-2);renumber();}
+    private void append(String n,int m,int s){append(n,m,s,false);}
+    private void append(String n,int m,int s,boolean cool){IntervalRow r=new IntervalRow(n,m,s,cool);intervals.add(r);add(rows,r.container,-2);renumber();}
     private void clearRows(){intervals.clear();rows.removeAllViews();}
     private void renumber(){for(int i=0;i<intervals.size();i++)intervals.get(i).num.setText(String.format(Locale.US,"%02d",i+1));}
     private void move(IntervalRow r,int d){int i=intervals.indexOf(r),j=i+d;if(j<0||j>=intervals.size())return;Collections.swap(intervals,i,j);rows.removeAllViews();for(IntervalRow x:intervals)add(rows,x.container,-2);renumber();}
@@ -77,12 +85,12 @@ public class MainActivity extends Activity {
         int r=parse(repeat,1);if(r<1||r>999)throw new Exception("Repeats must be 1–999");data.put("rounds",r);
         JSONArray list=new JSONArray();for(IntervalRow x:intervals){
             int m=parse(x.min,0),s=parse(x.sec,0);if(m<0||m>999||s<0||s>59||(m==0&&s==0))throw new Exception("Each interval needs a positive duration; seconds must be 0–59.");
-            JSONObject item=new JSONObject();item.put("name",x.name.getText().toString().trim());item.put("seconds",m*60+s);list.put(item);
+            JSONObject item=new JSONObject();item.put("name",x.name.getText().toString().trim());item.put("seconds",m*60+s);item.put("cool",x.cool);list.put(item);
         }data.put("intervals",list);return data;
     }
     private void load(JSONObject data)throws JSONException{
         selectedId=data.optString("id");routineName.setText(data.optString("name"));repeat.setText(String.valueOf(data.optInt("rounds",1)));clearRows();JSONArray list=data.getJSONArray("intervals");
-        for(int i=0;i<list.length();i++){JSONObject item=list.getJSONObject(i);int n=item.getInt("seconds");append(item.optString("name"),n/60,n%60);}
+        for(int i=0;i<list.length();i++){JSONObject item=list.getJSONObject(i);int n=item.getInt("seconds");append(item.optString("name"),n/60,n%60,item.optBoolean("cool",false));}
         if(intervals.isEmpty())append("",0,30);
     }
     private JSONArray library(){try{return new JSONArray(getPreferences(0).getString("routines","[]"));}catch(Exception e){return new JSONArray();}}
@@ -105,17 +113,19 @@ public class MainActivity extends Activity {
     }
     private void toast(String s){Toast.makeText(this,s==null?"Invalid routine":s,Toast.LENGTH_SHORT).show();}
     private void start(){
-        try{JSONObject d=collect();JSONArray a=d.getJSONArray("intervals");int[] s=new int[a.length()];String[] l=new String[s.length];
-            for(int i=0;i<s.length;i++){s[i]=a.getJSONObject(i).getInt("seconds");l[i]=a.getJSONObject(i).optString("name");}
+        try{JSONObject d=collect();JSONArray a=d.getJSONArray("intervals");int[] s=new int[a.length()];String[] l=new String[s.length];boolean[] c=new boolean[s.length];
+            for(int i=0;i<s.length;i++){s[i]=a.getJSONObject(i).getInt("seconds");l[i]=a.getJSONObject(i).optString("name");c[i]=a.getJSONObject(i).optBoolean("cool",false);}
             ((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(root.getWindowToken(),0);root.clearFocus();
-            Intent in=new Intent(this,TimerService.class).setAction(TimerService.START).putExtra("seconds",s).putExtra("labels",l).putExtra("rounds",d.getInt("rounds")).putExtra("routine",title(d));
+            Intent in=new Intent(this,TimerService.class).setAction(TimerService.START).putExtra("seconds",s).putExtra("labels",l).putExtra("cool",c).putExtra("rounds",d.getInt("rounds")).putExtra("routine",title(d));
             TimerService.finished=false;startForegroundService(in);
         }catch(Exception e){toast(e.getMessage());}
     }
     private void buildRun(){
         detail=text("",17,MUTED,true);detail.setGravity(Gravity.CENTER);add(runPanel,detail,60);
+        blockType=text("",15,LIME,true);blockType.setGravity(Gravity.CENTER);add(runPanel,blockType,-2);
         phase=text("",30,LIME,true);phase.setGravity(Gravity.CENTER);add(runPanel,phase,-2);
         clock=text("00:00",72,INK,true);clock.setGravity(Gravity.CENTER);clock.setTypeface(Typeface.MONOSPACE,Typeface.BOLD);add(runPanel,clock,140);
+        fireworks=new FireworksView(this);fireworks.setContentDescription("Animated celebratory fireworks");add(runPanel,fireworks,260);fireworks.setVisibility(View.GONE);
         progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(1000);progress.setProgressTintList(android.content.res.ColorStateList.valueOf(LIME));add(runPanel,progress,12);
         next=text("",16,MUTED,false);next.setGravity(Gravity.CENTER);add(runPanel,next,70);
         pause=button("Pause",LIME,BG,()->{if(TimerService.finished){TimerService.finished=false;getSystemService(NotificationManager.class).cancel(1);sync();}else send(TimerService.TOGGLE);});add(runPanel,pause,60);
@@ -127,13 +137,18 @@ public class MainActivity extends Activity {
         if(show!=runningView||editor.getVisibility()!=(show?View.GONE:View.VISIBLE)){
             runningView=show;editor.setVisibility(show?View.GONE:View.VISIBLE);runPanel.setVisibility(show?View.VISIBLE:View.GONE);
         }else runPanel.setVisibility(show?View.VISIBLE:View.GONE);
-        if(!show)return;
-        boolean done=TimerService.finished;phase.setText(done?"COMPLETE":TimerService.label());phase.setTextColor(TimerService.paused?ORANGE:LIME);
+        if(!show){fireworks.setVisibility(View.GONE);return;}
+        boolean done=TimerService.finished;int accent=TimerService.cool[TimerService.index]?BLUE:LIME;
+        boolean newlyFinished=done&&fireworks.getVisibility()!=View.VISIBLE;
+        blockType.setVisibility(done?View.GONE:View.VISIBLE);blockType.setText(TimerService.type(TimerService.index).toUpperCase(Locale.US));blockType.setTextColor(accent);
+        clock.setVisibility(done?View.GONE:View.VISIBLE);progress.setVisibility(done?View.GONE:View.VISIBLE);
+        fireworks.setVisibility(done?View.VISIBLE:View.GONE);if(newlyFinished)fireworks.start();
+        phase.setText(done?"FINISHED":TimerService.label());phase.setTextColor(done?LIME:TimerService.paused?ORANGE:accent);progress.setProgressTintList(android.content.res.ColorStateList.valueOf(accent));
         clock.setText(done?"00:00":TimerService.format(TimerService.displaySeconds()));
         detail.setText(TimerService.routine+"  ·  Round "+(TimerService.round+1)+"/"+TimerService.rounds+"  ·  "+(TimerService.index+1)+"/"+TimerService.seconds.length);
         int i=TimerService.index+1;boolean last=i==TimerService.seconds.length&&TimerService.round+1==TimerService.rounds;i%=TimerService.seconds.length;
-        String n=TimerService.labels[i];if(n.trim().isEmpty())n="Interval "+(i+1);
-        next.setText(done?"Nice work.":TimerService.paused?"PAUSED":last?"Next: finish":"Next: "+n+"  ·  "+TimerService.format(TimerService.seconds[i]));
+        String n=TimerService.labels[i];if(n.trim().isEmpty())n=TimerService.type(i);else n=TimerService.type(i)+" • "+n;
+        next.setText(done?"Nice work. Routine complete!":TimerService.paused?"PAUSED":last?"Next: finish":"Next: "+n+"  ·  "+TimerService.format(TimerService.seconds[i]));
         progress.setProgress(done?1000:1000-(int)Math.min(1000,TimerService.left()*1000/(TimerService.seconds[TimerService.index]*1000L)));
         pause.setText(done?"Done":TimerService.paused?"Resume":"Pause");
     }
