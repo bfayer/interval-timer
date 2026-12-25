@@ -12,13 +12,14 @@ button:active{transform:translate(-50%,4px);box-shadow:0 1px #892340}
 .choices.colors button{background:var(--swatch);height:clamp(22px,3.4vh,30px);max-width:48px;border-radius:50px}
 .controls #shake{position:static;transform:none;width:min(80vw,350px);height:clamp(35px,5.7vh,54px);font-size:clamp(15px,4.6vw,22px)}
 .controls #shake:active{transform:translateY(3px)}
+.controls{bottom:3%;gap:12px}.choices.colors button{height:clamp(36px,5.5vh,48px);max-width:112px;flex:1;color:#251a10;font-weight:800;font-size:15px;border:1px solid #fff7dc;box-shadow:inset 0 1px 5px #ffffff80,0 2px 5px #0003}.choices.colors button:first-child{color:white}.choices.colors button[aria-pressed=true]{background:var(--swatch);outline:3px solid #ffe9a0;outline-offset:3px}.hint{font:500 clamp(12px,3.4vw,16px) sans-serif;color:#173b57;text-align:center}
 </style>
 <canvas aria-label="Tap the green branches to hang an ornament"></canvas>
-<div class="controls"><div class="choices" id="types" aria-label="Ornament shape"></div><div class="choices colors" id="colors" aria-label="Ornament color"></div><button id="shake">Shake the tree</button></div>
+<div class="controls"><div class="choices colors" id="colors" aria-label="Ornament color"></div><p class="hint">Hold to decorate • Shake your phone to release</p></div>
 <script>
 const screenCanvas=document.querySelector('canvas'),c=screenCanvas.getContext('2d'),pine=document.createElement('canvas'),p=pine.getContext('2d')
 const mask=document.createElement('canvas'),m=mask.getContext('2d',{willReadFrequently:true})
-let W,H,S,base,seed,shake=-2000,balls=[],last=0,acc=0,burst=-10000,sparks=[],flash=0,maskPixels
+let W,H,S,base,seed,shake=-2000,balls=[],last=0,acc=0,burst=-10000,sparks=[],flash=0,maskPixels,shakeBatches=0,highSince=0
 const tau=Math.PI*2,rnd=()=>((seed=seed*16807%2147483647)/2147483647)
 function dot(g,x,y,r,col){g.fillStyle=col;g.beginPath();g.arc(x,y,r,0,tau);g.fill()}
 function glow(g,x,y,r){let a=g.createRadialGradient(x,y,0,x,y,r);a.addColorStop(0,'#ffed9bbc');a.addColorStop(1,'#ffc23b00');dot(g,x,y,r,a)}
@@ -46,53 +47,108 @@ glow(p,0,-497,55);p.fillStyle='#f4982f';star(p,0,-494,32);p.fillStyle='#ffda56';
 tree();maskPixels=m.getImageData(0,0,1200,1800).data
 function resize(){W=innerWidth;H=innerHeight;S=Math.min(W/390,H*.66/540);base=H*.721;let d=Math.min(devicePixelRatio,3);screenCanvas.width=W*d;screenCanvas.height=H*d;c.setTransform(d,0,0,d,0,0)}
 onresize=resize;resize()
-const palette=['#fb2348','#ffac19','#4dcaff','#35c984','#f05bd0','#ad77ff','#f4f4ed']
-const colorNames=['Red','Gold','Blue','Green','Pink','Purple','White']
-const types=['Bauble','Star','Candy cane','Bell','Gift']
-let selectedType=0,selectedColor=0
+const palette=['#bf1738','#e7b340','#dce5ee']
+const colorNames=['Red','Gold','Silver']
+const metal=[['#fff2d8','#f55d68','#bc1230','#4d0820'],['#ffffdf','#f9d678','#be7915','#654007'],['#ffffff','#e2efff','#899bae','#3c536a']]
+let selectedColor=0
 function addChoices(id,items,choose,colors=false){
  const group=document.getElementById(id)
  items.forEach((name,i)=>{
   let b=document.createElement('button');b.type='button';b.setAttribute('aria-label',name);b.setAttribute('aria-pressed',i===0?'true':'false')
-  if(colors)b.style.setProperty('--swatch',palette[i]);else b.textContent=name
+  if(colors)b.style.setProperty('--swatch',['linear-gradient(135deg,#fa6e75,#9e0928)','linear-gradient(135deg,#fff2aa,#bc7a0b)','linear-gradient(135deg,#fff,#9aaebe)'][i]);b.textContent=name
   b.onclick=()=>{choose(i);Array.from(group.children).forEach((el,j)=>el.setAttribute('aria-pressed',i===j?'true':'false'))}
   group.appendChild(b)
  })
 }
-addChoices('types',types,i=>selectedType=i);addChoices('colors',colorNames,i=>selectedColor=i,true)
+addChoices('colors',colorNames,i=>selectedColor=i,true)
 function foliage(x,y){
  const px=Math.floor((x+200)*3),py=Math.floor((y+555)*3)
- return px>=0&&px<1200&&py>=0&&py<1800&&maskPixels[(py*1200+px)*4+3]>220
+ return px>=0&&px<1200&&py>=0&&py<1800&&maskPixels[(py*1200+px)*4+3]>16
 }
-function fits(x,y){
- if(!foliage(x,y)||!foliage(x,y-19))return false
- for(let i=0;i<12;i++){let a=i*tau/12;if(!foliage(x+15*Math.cos(a),y+15*Math.sin(a)))return false}
- return true
+function fits(x,y){return foliage(x,y)}
+let activePointer=null,holdX=0,holdY=0,holdTimer=0;
+function placeAt(sx,sy,scatter=false){
+ let x=(sx-W/2)/S,y=(sy-base)/S;
+ let a=tilt(performance.now()-shake),tx=x*Math.cos(a)+y*Math.sin(a),ty=y*Math.cos(a)-x*Math.sin(a);
+ if(!fits(tx,ty))return;
+ if(scatter){
+  let angle=Math.random()*tau,dist=Math.random()*12;
+  let nx=tx+Math.cos(angle)*dist,ny=ty+Math.sin(angle)*dist;
+  if(fits(nx,ny)){tx=nx;ty=ny;}
+ }
+ balls.push({x:tx,y:ty,r:14,color:palette[selectedColor],ci:selectedColor,type:Math.floor(Math.random()*6),pattern:Math.floor(Math.random()*5),phase:Math.random()*tau,time:performance.now(),drop:Infinity,v:0,u:0,angle:0});
 }
+function stopHold(){clearInterval(holdTimer);holdTimer=0;activePointer=null;}
 screenCanvas.onpointerdown=e=>{
- let x=(e.clientX-W/2)/S,y=(e.clientY-base)/S
- let a=tilt(performance.now()-shake),tx=x*Math.cos(a)+y*Math.sin(a),ty=y*Math.cos(a)-x*Math.sin(a)
- if(!fits(tx,ty))return
- balls.push({x:tx,y:ty,r:14,color:palette[selectedColor],type:selectedType,time:performance.now(),drop:Infinity,v:0,u:0,angle:0})
-}
-document.getElementById('shake').onclick=()=>{
- shake=performance.now()
- for(let b of balls)if(b.drop===Infinity){b.drop=shake+85+Math.random()*370;b.u=Math.random()*180-90;b.v=-65-Math.random()*110}
-}
+ if(activePointer!==null)return;
+ e.preventDefault();activePointer=e.pointerId;holdX=e.clientX;holdY=e.clientY;
+ screenCanvas.setPointerCapture(e.pointerId);
+ placeAt(holdX,holdY);
+ holdTimer=setInterval(()=>placeAt(holdX,holdY,true),85);
+};
+screenCanvas.onpointermove=e=>{if(e.pointerId===activePointer){holdX=e.clientX;holdY=e.clientY;}};
+screenCanvas.onpointerup=screenCanvas.onpointercancel=screenCanvas.onlostpointercapture=e=>{if(e.pointerId===activePointer)stopHold();};
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stopHold();});
+window.addEventListener('blur',stopHold);
+window.shakeTree=()=>{
+ let now=performance.now();
+ if(now-shake<850)return;
+ stopHold();
+ let attached=balls.filter(b=>b.drop===Infinity);
+ shake=now;
+ if(!attached.length)return;
+ shakeBatches++;highSince=0;
+ for(let b of attached){b.drop=shake+85+Math.random()*370;b.u=Math.random()*180-90;b.v=-65-Math.random()*110;}
+};
 function tilt(t){return t<0?0:.099*Math.sin(.039*t)*Math.max(0,1-t/840)}
+function jewelShape(type){
+ c.beginPath();
+ if(type===0){c.arc(0,0,14,0,tau);}
+ else if(type===1){for(let i=0;i<12;i++){let a=i*tau/12,r=i%2?7:15;c.lineTo(Math.sin(a)*r,-Math.cos(a)*r);}c.closePath();}
+ else if(type===2){c.moveTo(0,-15);c.bezierCurveTo(17,-8,15,7,0,16);c.bezierCurveTo(-15,7,-17,-8,0,-15);c.closePath();}
+ else if(type===3){c.moveTo(-13,9);c.quadraticCurveTo(-8,3,-8,-5);c.quadraticCurveTo(-8,-15,0,-15);c.quadraticCurveTo(8,-15,8,-5);c.quadraticCurveTo(8,3,13,9);c.quadraticCurveTo(0,15,-13,9);c.closePath();}
+ else if(type===4){c.moveTo(0,-15);c.bezierCurveTo(3,-8,14,-6,14,2);c.bezierCurveTo(14,9,5,13,0,17);c.bezierCurveTo(-5,13,-14,9,-14,2);c.bezierCurveTo(-14,-6,-3,-8,0,-15);c.closePath();}
+ else {c.moveTo(0,-15);c.lineTo(13,-6);c.lineTo(11,8);c.lineTo(0,16);c.lineTo(-11,8);c.lineTo(-13,-6);c.closePath();}
+}
 function paint(b,t){
- c.save();c.translate(b.x,b.y);c.rotate(b.angle)
- let k=b.r/14*Math.min(1,Math.max(.1,(t-b.time)/100));c.scale(k,k)
- c.strokeStyle='#ffe29b';c.lineWidth=1.6;c.beginPath();c.arc(0,-17,3,0,tau);c.stroke()
- c.fillStyle='#eac06a';c.fillRect(-4,-16,8,6)
- let a=c.createLinearGradient(-12,-14,13,15);a.addColorStop(0,'#ffffffaa');a.addColorStop(.4,b.color);a.addColorStop(1,b.color)
- c.fillStyle=b.color;c.strokeStyle='#fff4d8';c.lineWidth=1.4
- if(b.type===0){dot(c,1,2,14,'#00162955');dot(c,0,0,14,b.color);let g=c.createRadialGradient(-5,-6,1,-4,-5,19);g.addColorStop(0,'#ffffff99');g.addColorStop(.53,'#ffffff00');g.addColorStop(1,'#38032b80');dot(c,0,0,14,g);dot(c,-6,-7,2.7,'#ffffffcf')}
- if(b.type===1){c.fillStyle=a;star(c,0,0,15);c.stroke();c.fillStyle='#fff8c9';star(c,0,0,5)}
- if(b.type===2){c.lineWidth=8;c.lineCap='round';c.strokeStyle='#fff4e3';c.beginPath();c.moveTo(-5,12);c.lineTo(-5,-6);c.arc(2,-6,7,Math.PI,tau);c.stroke();c.strokeStyle=b.color;c.lineWidth=7;c.setLineDash([5,5]);c.stroke();c.setLineDash([])}
- if(b.type===3){c.fillStyle=a;c.beginPath();c.moveTo(-13,8);c.quadraticCurveTo(-8,4,-8,-5);c.quadraticCurveTo(-8,-15,0,-15);c.quadraticCurveTo(8,-15,8,-5);c.quadraticCurveTo(8,4,13,8);c.lineTo(13,11);c.lineTo(-13,11);c.closePath();c.fill();c.stroke();dot(c,0,12,3,'#ffe7a5')}
- if(b.type===4){c.fillStyle=a;c.fillRect(-12,-8,24,20);c.strokeRect(-12,-8,24,20);c.fillStyle='#fff1b9';c.fillRect(-2,-9,4,21);c.fillRect(-13,-3,26,4);c.strokeStyle='#fff1b9';c.lineWidth=2;c.beginPath();c.ellipse(-4,-11,5,3,.5,0,tau);c.ellipse(4,-11,5,3,-.5,0,tau);c.stroke()}
- c.restore()
+ c.save();c.translate(b.x,b.y);c.rotate(b.angle);
+ let k=b.r/14*Math.min(1,Math.max(.1,(t-b.time)/100));c.scale(k,k);
+ let colors=metal[b.ci]||metal[0],cream=b.ci===2?'#f9fcff':'#fff1bd';
+ c.strokeStyle=cream;c.lineWidth=1.2;c.beginPath();c.arc(0,-17.5,2.8,0,tau);c.stroke();
+ let cap=c.createLinearGradient(-5,0,5,0);cap.addColorStop(0,colors[3]);cap.addColorStop(.4,cream);cap.addColorStop(1,colors[2]);
+ c.fillStyle=cap;c.fillRect(-4,-16,8,5);c.strokeStyle=cream;c.lineWidth=.65;
+ for(let x=-3;x<=3;x+=2){c.beginPath();c.moveTo(x,-15);c.lineTo(x,-11);c.stroke();}
+ let g=c.createRadialGradient(-6,-8,0,-3,-4,22);
+ colors.forEach((v,i)=>g.addColorStop([0,.25,.65,1][i],v));
+ jewelShape(b.type);c.fillStyle=g;c.fill();
+ c.save();c.clip();
+ c.strokeStyle=cream;c.fillStyle=cream;c.lineWidth=.85;
+ if(b.pattern===0||b.pattern===3){
+  for(let y of [-8,0,8]){
+   c.beginPath();for(let x=-17;x<=17;x++){let v=y+2.5*Math.sin(x*.47+b.phase);if(x===-17)c.moveTo(x,v);else c.lineTo(x,v);}c.stroke();
+   for(let x=-12;x<=12;x+=6)dot(c,x,y+2.5*Math.sin(x*.47+b.phase)+2.6,.9,cream);
+  }
+ }else if(b.pattern===1){
+  for(let x of [-9,-3,3,9]){
+   c.beginPath();c.moveTo(0,-16);c.bezierCurveTo(x*1.8,-6,x*1.8,7,0,16);c.stroke();
+   dot(c,x,0,1.4,cream);
+  }
+ }else if(b.pattern===2){
+  for(let y of [-8,2,12])for(let x of [-10,0,10]){
+   c.save();c.translate(x,y);c.rotate(b.phase);star(c,0,0,3.4,4);c.restore();
+   dot(c,x,y,1.2,colors[0]);
+  }
+ }else{
+  for(let y of [-8,0,8])for(let x of [-10,0,10]){
+   c.beginPath();c.moveTo(x,y-4);c.lineTo(x+4,y);c.lineTo(x,y+4);c.lineTo(x-4,y);c.closePath();c.stroke();dot(c,x,y,1.1,cream);
+  }
+ }
+ let shine=c.createLinearGradient(-11,-14,14,14);
+ shine.addColorStop(0,'#ffffff00');shine.addColorStop(.2,'#ffffff88');shine.addColorStop(.35,'#ffffff00');shine.addColorStop(.8,'#ffffff00');shine.addColorStop(1,'#ffffff44');
+ c.fillStyle=shine;c.fillRect(-17,-17,34,34);dot(c,-6,-7,1.7,'#ffffffe0');
+ c.restore();
+ jewelShape(b.type);c.strokeStyle=cream;c.lineWidth=.8;c.stroke();
+ c.restore();
 }
 function floorY(){return H*.795/S-base/S}
 function bound(b){
@@ -113,7 +169,7 @@ function collide(a,b){
  }
 }
 function explode(t,free){
- burst=t;flash=1
+ burst=t;flash=1;shakeBatches=0;highSince=0
  let center=free.reduce((v,b)=>v+b.x,0)/free.length
  for(let b of free){let dx=b.x-center;b.blast=true;b.u=dx*3+(Math.random()-.5)*650;b.v=-450-Math.random()*500}
  for(let i=0;i<90;i++){let a=Math.random()*tau,v=90+Math.random()*520;sparks.push({x:center,y:floorY()-65,u:Math.cos(a)*v,v:Math.sin(a)*v-160,life:.5+Math.random()*.8,color:palette[i%palette.length]})}
@@ -146,7 +202,9 @@ function physics(dt,t,angle){
   if(b.v>75||b.v<-75)continue
   for(let a of supported)if(a.y>b.y+2&&Math.hypot(a.x-b.x,a.y-b.y)<=a.r+b.r+3){supported.add(b);break}
  }
- if(t-burst>1300&&supported.size&&Array.from(supported).some(b=>floor-(b.y-b.r)>=125))explode(t,free)
+ // Require two separate loaded shakes, a half-tree-height supported pile, and a sustained threshold after the drop settles.
+ let tall=shakeBatches>=2&&t-shake>=1600&&t-burst>1800&&Array.from(supported).some(b=>floor-(b.y-b.r)>=250);
+ if(tall){if(!highSince)highSince=t;if(t-highSince>=500)explode(t,free);}else highSince=0;
  if(t-burst>1300)balls=balls.filter(b=>!b.blast)
  for(let p of sparks){p.life-=dt;p.v+=480*dt;p.x+=p.u*dt;p.y+=p.v*dt}
  sparks=sparks.filter(p=>p.life>0);flash=Math.max(0,flash-dt*3)
