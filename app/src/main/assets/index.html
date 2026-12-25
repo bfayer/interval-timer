@@ -40,7 +40,8 @@ const palette=['#fb2348','#ffac19','#4dcaff','#f05bd0','#ad77ff','#ff7032']
 screenCanvas.onpointerdown=e=>{
 if(e.clientY>H*.856)return
 let x=(e.clientX-W/2)/S,y=(e.clientY-base)/S
-balls.push({x,y,r:12+Math.random()*3,color:palette[balls.length%6],type:balls.length%3,time:performance.now(),drop:Infinity,v:0,u:0,angle:0})
+let a=tilt(performance.now()-shake)
+balls.push({x:x*Math.cos(a)+y*Math.sin(a),y:y*Math.cos(a)-x*Math.sin(a),r:12+Math.random()*3,color:palette[balls.length%6],type:balls.length%3,time:performance.now(),drop:Infinity,v:0,u:0,angle:0})
 }
 document.querySelector('button').onclick=()=>{
 shake=performance.now()
