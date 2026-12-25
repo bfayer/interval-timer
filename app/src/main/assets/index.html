@@ -19,7 +19,7 @@ button:active{transform:translate(-50%,4px);box-shadow:0 1px #892340}
 <script>
 const screenCanvas=document.querySelector('canvas'),c=screenCanvas.getContext('2d'),pine=document.createElement('canvas'),p=pine.getContext('2d')
 const mask=document.createElement('canvas'),m=mask.getContext('2d',{willReadFrequently:true})
-let W,H,S,base,seed,shake=-2000,balls=[],last=0,acc=0,burst=-10000,sparks=[],flash=0,maskPixels,shakeBatches=0,highSince=0
+let W,H,S,base,seed,shake=-2000,balls=[],last=0,acc=0,burst=-10000,sparks=[],flash=0,maskPixels,shakeBatches=0,highSince=0,fire=[],fireClock=0,fireX=0,fireY=0
 const tau=Math.PI*2,rnd=()=>((seed=seed*16807%2147483647)/2147483647)
 function dot(g,x,y,r,col){g.fillStyle=col;g.beginPath();g.arc(x,y,r,0,tau);g.fill()}
 function glow(g,x,y,r){let a=g.createRadialGradient(x,y,0,x,y,r);a.addColorStop(0,'#ffed9bbc');a.addColorStop(1,'#ffc23b00');dot(g,x,y,r,a)}
@@ -168,9 +168,83 @@ function collide(a,b){
   a.u-=j*nx+jt*tx;a.v-=j*ny+jt*ty;b.u+=j*nx+jt*tx;b.v+=j*ny+jt*ty
  }
 }
+// Trace the pile from the ground without relying on instantaneous velocities.
+function pileHeight(free,floor){
+ const grid=new Map(),seen=new Set(),queue=[];
+ for(const b of free){
+  const gx=Math.floor(b.x/40),gy=Math.floor(b.y/40),key=gx+','+gy;
+  if(!grid.has(key))grid.set(key,[]);grid.get(key).push(b);
+  if(b.y+b.r>=floor-5){seen.add(b);queue.push(b);}
+ }
+ let height=0;
+ for(let i=0;i<queue.length;i++){
+  const a=queue[i],gx=Math.floor(a.x/40),gy=Math.floor(a.y/40);
+  height=Math.max(height,floor-a.y+a.r);
+  for(let dx=-1;dx<=1;dx++)for(let dy=-1;dy<=1;dy++){
+   const bucket=grid.get((gx+dx)+','+(gy+dy));
+   if(bucket)for(const b of bucket)if(!seen.has(b)&&Math.hypot(a.x-b.x,a.y-b.y)<=a.r+b.r+6){
+    seen.add(b);queue.push(b);
+   }
+  }
+ }
+ return height;
+}
+const fireSprites={};
+function fireSprite(kind){
+ if(fireSprites[kind])return fireSprites[kind];
+ const el=document.createElement('canvas');el.width=el.height=128;
+ const g=el.getContext('2d'),r=g.createRadialGradient(64,64,0,64,64,63);
+ const stops=kind==='smoke'?[[0,'#28222aca'],[.45,'#49404b99'],[1,'#372f3800']]:kind==='hot'?[[0,'#ffffed'],[.17,'#fff8a5ee'],[.37,'#ffc12fe8'],[.65,'#ff5706bd'],[.86,'#bb26074a'],[1,'#8c140000']]:[[0,'#fff6a9f5'],[.25,'#ffce3eea'],[.5,'#ff780bce'],[.8,'#c12b0b66'],[1,'#8c140000']];
+ stops.forEach(([n,color])=>r.addColorStop(n,color));g.fillStyle=r;g.fillRect(0,0,128,128);
+ return fireSprites[kind]=el;
+}
+function fireParticle(x,y,kind,size,u,v,life){
+ fire.push({x,y,kind,size,u,v,life,max:life,phase:Math.random()*tau});
+}
+function updateFire(dt,t){
+ const age=(t-burst)/1000;
+ if(age>=0&&age<5.5){
+  fireClock+=dt;
+  while(fireClock>=.04){
+   fireClock-=.04;
+   const spread=Math.min(1,age/1.7),fade=Math.min(1,(5.5-age)/1.3);
+   for(let j=0;j<8*fade;j++){
+    const y=-55-Math.random()*410*spread,x=(Math.random()-.5)*2*(145-105*Math.max(0,(-y-55)/410));
+    if(!foliage(x,y))continue;
+    fireParticle(x,y,'flame',24+Math.random()*34,(Math.random()-.5)*44,-85-Math.random()*115,.45+Math.random()*.45);
+    if(j%3===0)fireParticle(x,y,'smoke',24+Math.random()*32,(Math.random()-.5)*40,-65-Math.random()*50,1.1+Math.random()*.9);
+    if(j%2===0)sparks.push({x,y,u:(Math.random()-.5)*130,v:-120-Math.random()*180,life:.45+Math.random()*.7,color:'#ffbf45',ember:true});
+   }
+  }
+ }
+ for(const q of fire){q.life-=dt;q.x+=(q.u+Math.sin(q.phase+q.life*8)*18)*dt;q.y+=q.v*dt;q.v-=dt*(q.kind==='smoke'?10:65);}
+ fire=fire.filter(q=>q.life>0);
+}
+function paintFire(t){
+ const age=(t-burst)/1000;
+ if(age>=0&&age<.7){
+  const r=45+age*440;
+  c.save();c.globalAlpha=(1-age/.7)*.65;c.strokeStyle='#fff1b5';c.lineWidth=3+8*(1-age/.7);c.beginPath();c.ellipse(fireX,fireY,r,r*.45,0,0,tau);c.stroke();c.restore();
+ }
+ for(const kind of ['smoke','flame','hot']){
+  c.save();
+  for(const q of fire)if(q.kind===kind){
+   const f=1-q.life/q.max,alpha=Math.min(1,q.life*4);
+   c.globalAlpha=alpha*(kind==='smoke'?.48:1);
+   const r=q.size*(.65+f*(kind==='smoke'?1.5:.85)),h=r*(kind==='flame'?1.65:1);
+   c.drawImage(fireSprite(kind),q.x-r,q.y-h,2*r,2*h);
+  }
+  c.restore();
+ }
+}
 function explode(t,free){
  burst=t;flash=1;shakeBatches=0;highSince=0
  let center=free.reduce((v,b)=>v+b.x,0)/free.length
+ fireX=center;fireY=floorY()-100;fireClock=0;fire=[];
+ for(let i=0;i<90;i++){
+  const a=Math.random()*tau,r=Math.random()*75,v=65+Math.random()*245;
+  fireParticle(center+Math.cos(a)*r,fireY+Math.sin(a)*r*.6,i%5===0?'smoke':i%3===0?'hot':'flame',28+Math.random()*65,Math.cos(a)*v,Math.sin(a)*v-65,.6+Math.random()*.9);
+ }
  for(let b of free){let dx=b.x-center;b.blast=true;b.u=dx*3+(Math.random()-.5)*650;b.v=-450-Math.random()*500}
  for(let i=0;i<90;i++){let a=Math.random()*tau,v=90+Math.random()*520;sparks.push({x:center,y:floorY()-65,u:Math.cos(a)*v,v:Math.sin(a)*v-160,life:.5+Math.random()*.8,color:palette[i%palette.length]})}
 }
@@ -194,19 +268,12 @@ function physics(dt,t,angle){
   }
   for(let b of free)bound(b)
  }
- // Only count ornaments in contact with the floor or a chain of supported ornaments.
- // A falling ornament high in the air must not trigger the pile threshold.
- let supported=new Set(),ordered=free.slice().sort((a,b)=>b.y-a.y),floor=floorY()
- for(let b of ordered){
-  if(b.y+b.r>=floor-3){supported.add(b);continue}
-  if(b.v>75||b.v<-75)continue
-  for(let a of supported)if(a.y>b.y+2&&Math.hypot(a.x-b.x,a.y-b.y)<=a.r+b.r+3){supported.add(b);break}
- }
- // Require two separate loaded shakes, a half-tree-height supported pile, and a sustained threshold after the drop settles.
- let tall=shakeBatches>=2&&t-shake>=1600&&t-burst>1800&&Array.from(supported).some(b=>floor-(b.y-b.r)>=250);
- if(tall){if(!highSince)highSince=t;if(t-highSince>=500)explode(t,free);}else highSince=0;
+ // Require two loaded shakes, but trigger on contact with a half-height pile.
+ let tall=shakeBatches>=2&&t-shake>=650&&t-burst>6500&&pileHeight(free,floorY())>=250;
+ if(tall)explode(t,free);
  if(t-burst>1300)balls=balls.filter(b=>!b.blast)
- for(let p of sparks){p.life-=dt;p.v+=480*dt;p.x+=p.u*dt;p.y+=p.v*dt}
+ updateFire(dt,t);
+ for(let p of sparks){p.life-=dt;p.v+=(p.ember?-25:480)*dt;p.x+=p.u*dt;p.y+=p.v*dt}
  sparks=sparks.filter(p=>p.life>0);flash=Math.max(0,flash-dt*3)
 }
 function frame(t){
@@ -221,9 +288,10 @@ function frame(t){
  for(let b of balls)if(t<b.drop)paint(b,t)
  c.restore()
  for(let b of balls)if(b.free)paint(b,t)
+ paintFire(t);
  for(let p of sparks){c.globalAlpha=Math.min(1,p.life*2);dot(c,p.x,p.y,2+Math.min(3,p.life*3),p.color)}
  c.globalAlpha=1
- if(flash>0){c.globalAlpha=flash*.8;glow(c,0,floorY()-65,155);c.globalAlpha=1}
+ if(flash>0){c.globalAlpha=flash*.8;glow(c,fireX,fireY,190);c.globalAlpha=1}
  c.restore();requestAnimationFrame(frame)
 }
 requestAnimationFrame(frame)
